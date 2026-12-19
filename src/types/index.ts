@@ -145,7 +145,8 @@ export type RootStackParamList = {
     timerMode: TimerMode;
     retryAttemptId?: string;
   };
-  ScoreSummary: {
+ ScoreSummary: {
     attemptId: string;
-  };
-};
+    fromHistory?: boolean;
+ }; 
+}

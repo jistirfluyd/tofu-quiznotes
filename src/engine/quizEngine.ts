@@ -481,10 +481,12 @@ export function gradeAnswer(
       };
     }
 
-    const wrongNote =
+const wrongNote =
       question.isTrueStatement === false && question.swappedTerm
         ? `This statement actually describes ${question.swappedTerm}, not ${question.conceptTerm}.`
-        : `You answered False, but this statement matches your notes for ${question.conceptTerm}.`;
+        : question.correctAnswer === 'False'
+          ? `This statement does not match your notes for ${question.conceptTerm}.`
+          : `You answered False, but this statement matches your notes for ${question.conceptTerm}.`;
 
     return {
       isCorrect: false,

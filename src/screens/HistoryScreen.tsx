@@ -1,14 +1,15 @@
 import React, { useCallback, useState } from 'react';
-import { FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
 import { Feather } from '@expo/vector-icons';
 import { ScreenHeader } from '../components/ScreenHeader';
-import { getQuizAttempts } from '../db/database';
+import { deleteQuizAttempt, getQuizAttempts } from '../db/database';
+import { TYPE_SHORT_LABELS } from '../engine/quizEngine';
 import { DISPLAY_FONT } from '../theme/colors';
 import { useTheme } from '../theme/ThemeContext';
-import { QuizAttemptSummary, RootStackParamList } from '../types';
+import { QuizAttemptSummary, QuizType, RootStackParamList } from '../types';
 
 type NavProp = NativeStackNavigationProp<RootStackParamList>;
 
@@ -18,30 +19,74 @@ function formatTimerLabel(mode: QuizAttemptSummary['timer_mode']): string {
   return 'Untimed';
 }
 
+function formatTypesLabel(raw: string): string {
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return '';
+    return parsed
+      .map((t: QuizType) => TYPE_SHORT_LABELS[t] ?? t)
+      .join(' · ');
+  } catch {
+    return '';
+  }
+}
+
+function formatDateLabel(iso: string): string {
+  const date = new Date(iso);
+  if (Number.isNaN(date.getTime())) return '';
+  return date.toLocaleDateString('en-US', {
+    month: 'short',
+    day: 'numeric',
+  });
+}
+
 export function HistoryScreen() {
   const { colors } = useTheme();
   const navigation = useNavigation<NavProp>();
   const [attempts, setAttempts] = useState<QuizAttemptSummary[]>([]);
 
+  const loadAttempts = useCallback(() => {
+    getQuizAttempts()
+      .then((rows) => setAttempts(rows))
+      .catch(() => {});
+  }, []);
+
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      getQuizAttempts()
-        .then((rows) => {
-          if (active) {
-            setAttempts(rows);
-          }
-        })
-        .catch(() => {});
-      return () => {
-        active = false;
-      };
-    }, [])
+      loadAttempts();
+    }, [loadAttempts])
   );
+
+  const confirmDelete = (item: QuizAttemptSummary) => {
+    Alert.alert(
+      'Delete attempt?',
+      `Remove your ${item.score}/${item.total_items} result for "${item.reviewer_title}"?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await deleteQuizAttempt(item.id);
+            loadAttempts();
+          },
+        },
+      ]
+    );
+  };
 
   return (
     <SafeAreaView edges={['top']} style={[styles.safe, { backgroundColor: colors.bg }]}>
       <ScreenHeader title="History" />
+
+      <View style={styles.sectionHeader}>
+        <Text style={[styles.sectionLabel, { color: colors.textMuted }]}>
+          RECENT ATTEMPTS
+        </Text>
+        <Text style={[styles.sectionCount, { color: colors.textSubtle }]}>
+          {attempts.length} {attempts.length === 1 ? 'quiz' : 'quizzes'}
+        </Text>
+      </View>
 
       <FlatList
         data={attempts}
@@ -56,36 +101,90 @@ export function HistoryScreen() {
             item.total_items > 0
               ? Math.round((item.score / item.total_items) * 100)
               : 0;
+          const badgeBg =
+            pct >= 80
+              ? colors.successSoft
+              : pct >= 50
+                ? colors.warningSoft
+                : colors.dangerSoft;
+          const badgeColor =
+            pct >= 80
+              ? colors.success
+              : pct >= 50
+                ? colors.warning
+                : colors.danger;
+          const typesLabel = formatTypesLabel(item.types_json);
+          const dateLabel = formatDateLabel(item.created_at);
+
           return (
-            <Pressable
-              onPress={() =>
-                navigation.navigate('ScoreSummary', {
-                  attemptId: item.id,
-                })
-              }
-              style={({ pressed }) => [
+            <View
+              style={[
                 styles.card,
-                {
-                  backgroundColor: colors.surface,
-                  borderColor: colors.border,
-                  opacity: pressed ? 0.86 : 1,
-                },
+                { backgroundColor: colors.surface, borderColor: colors.border },
               ]}
             >
-              <View style={styles.cardBody}>
-                <Text numberOfLines={1} style={[styles.cardTitle, { color: colors.text }]}>
-                  {item.reviewer_title}
-                </Text>
-                <Text numberOfLines={1} style={[styles.cardMeta, { color: colors.textMuted }]}>
-                  {item.total_items} items · {formatTimerLabel(item.timer_mode)}
-                </Text>
-              </View>
-              <View style={[styles.scoreBadge, { backgroundColor: colors.accentSoft }]}>
-                <Text style={[styles.scoreText, { color: colors.accent }]}>
-                  {item.score}/{item.total_items} ({pct}%)
-                </Text>
-              </View>
-            </Pressable>
+              <Pressable
+                onPress={() =>
+                  navigation.navigate('ScoreSummary', {
+                    attemptId: item.id,
+                    fromHistory: true,
+                  })
+                }
+                onLongPress={() => confirmDelete(item)}
+                style={({ pressed }) => [
+                  styles.cardMain,
+                  { opacity: pressed ? 0.72 : 1 },
+                ]}
+              >
+                <View style={styles.cardBody}>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.cardTitle, { color: colors.text }]}
+                  >
+                    {item.reviewer_title}
+                  </Text>
+                  <Text
+                    numberOfLines={1}
+                    style={[styles.cardMeta, { color: colors.textMuted }]}
+                  >
+                    {item.total_items} items · {formatTimerLabel(item.timer_mode)}
+                    {dateLabel ? ` · ${dateLabel}` : ''}
+                  </Text>
+                  {typesLabel ? (
+                    <Text
+                      numberOfLines={1}
+                      style={[styles.typesText, { color: colors.textSubtle }]}
+                    >
+                      {typesLabel}
+                    </Text>
+                  ) : null}
+                </View>
+
+                <View style={[styles.scoreBadge, { backgroundColor: badgeBg }]}>
+                  <Text style={[styles.scoreText, { color: badgeColor }]}>
+                    {item.score}/{item.total_items}
+                  </Text>
+                  <Text style={[styles.pctText, { color: badgeColor }]}>
+                    {pct}%
+                  </Text>
+                </View>
+              </Pressable>
+
+              <Pressable
+                onPress={() => confirmDelete(item)}
+                hitSlop={8}
+                accessibilityRole="button"
+                accessibilityLabel="Delete quiz attempt"
+                style={({ pressed }) => [
+                  styles.deleteBtn,
+                  {
+                    backgroundColor: pressed ? colors.dangerSoft : 'transparent',
+                  },
+                ]}
+              >
+                <Feather name="trash-2" size={16} color={colors.textSubtle} />
+              </Pressable>
+            </View>
           );
         }}
         ListEmptyComponent={
@@ -95,7 +194,12 @@ export function HistoryScreen() {
               { backgroundColor: colors.surface, borderColor: colors.border },
             ]}
           >
-            <View style={[styles.emptyIconWrap, { backgroundColor: colors.surfaceMuted }]}>
+            <View
+              style={[
+                styles.emptyIconWrap,
+                { backgroundColor: colors.surfaceMuted },
+              ]}
+            >
               <Feather name="clock" size={26} color={colors.textMuted} />
             </View>
             <Text style={[styles.emptyTitle, { color: colors.text }]}>
@@ -115,6 +219,22 @@ const styles = StyleSheet.create({
   safe: {
     flex: 1,
   },
+  sectionHeader: {
+    flexDirection: 'row',
+    alignItems: 'center',
+    justifyContent: 'space-between',
+    paddingHorizontal: 20,
+    marginTop: 6,
+    marginBottom: 10,
+  },
+  sectionLabel: {
+    fontSize: 11,
+    fontWeight: '700',
+    letterSpacing: 1,
+  },
+  sectionCount: {
+    fontSize: 12,
+  },
   listContent: {
     paddingHorizontal: 20,
     paddingBottom: 24,
@@ -126,13 +246,23 @@ const styles = StyleSheet.create({
   card: {
     flexDirection: 'row',
     alignItems: 'center',
-    padding: 16,
     borderRadius: 16,
     borderWidth: 1,
+    paddingLeft: 14,
+    paddingRight: 8,
+    paddingVertical: 12,
+    gap: 6,
+  },
+  cardMain: {
+    flex: 1,
+    flexDirection: 'row',
+    alignItems: 'center',
     gap: 12,
+    minWidth: 0,
   },
   cardBody: {
     flex: 1,
+    minWidth: 0,
   },
   cardTitle: {
     fontSize: 15,
@@ -140,16 +270,36 @@ const styles = StyleSheet.create({
   },
   cardMeta: {
     fontSize: 12,
-    marginTop: 4,
+    marginTop: 3,
+  },
+  typesText: {
+    fontSize: 11,
+    fontWeight: '600',
+    marginTop: 3,
+    letterSpacing: 0.3,
   },
   scoreBadge: {
+    minWidth: 56,
     paddingHorizontal: 10,
     paddingVertical: 6,
     borderRadius: 10,
+    alignItems: 'center',
   },
   scoreText: {
-    fontSize: 12,
+    fontSize: 13,
     fontWeight: '700',
+  },
+  pctText: {
+    fontSize: 10.5,
+    fontWeight: '600',
+    marginTop: 1,
+  },
+  deleteBtn: {
+    width: 34,
+    height: 34,
+    borderRadius: 17,
+    alignItems: 'center',
+    justifyContent: 'center',
   },
   emptyCard: {
     alignItems: 'center',

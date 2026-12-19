@@ -8,7 +8,7 @@ import { HistoryScreen } from '../screens/HistoryScreen';
 import { LibraryScreen } from '../screens/LibraryScreen';
 import { DocumentViewerScreen } from '../screens/DocumentViewerScreen';
 import { ActiveQuizScreen } from '../screens/ActiveQuizScreen';
-import { ScoreSummaryScreen } from '../screens/PlaceholderScreens';
+import { ScoreSummaryScreen } from '../screens/ScoreSummaryScreen';
 import { QuizSetupScreen } from '../screens/QuizSetupScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { useTheme } from '../theme/ThemeContext';

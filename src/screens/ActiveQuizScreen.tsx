@@ -17,6 +17,7 @@ import { SafeAreaView } from 'react-native-safe-area-context';
 import { NativeStackScreenProps } from '@react-navigation/native-stack';
 import { Feather } from '@expo/vector-icons';
 import {
+  getQuizAttemptItems,
   getReviewerById,
   getReviewerConcepts,
   saveQuizAttempt,
@@ -33,7 +34,9 @@ import { useTheme } from '../theme/ThemeContext';
 import {
   AnswerGrade,
   QuizAttemptItemRecord,
+  QuizOption,
   QuizQuestion,
+  QuizType,
   Reviewer,
   RootStackParamList,
 } from '../types';
@@ -49,15 +52,58 @@ function formatCountdown(seconds: number): string {
   return `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 }
 
+function parseSavedOptions(raw: string): QuizOption[] {
+  try {
+    const parsed = JSON.parse(raw);
+    return Array.isArray(parsed) ? parsed : [];
+  } catch {
+    return [];
+  }
+}
+
+function buildRetryQuestions(records: QuizAttemptItemRecord[]): QuizQuestion[] {
+  return records
+    .filter((item) => item.is_correct === 0)
+    .map((item) => {
+      const options = parseSavedOptions(item.options_json);
+      let swappedTerm: string | undefined;
+      if (item.question_type === 'TF' && item.correct_answer === 'False') {
+        const match = /describes (.+?), not/i.exec(item.wrong_note);
+        if (match && match[1]) {
+          swappedTerm = match[1].trim();
+        }
+      }
+      return {
+        id: createId(),
+        type: item.question_type,
+        prompt: item.prompt,
+        scenario: item.scenario,
+        options,
+        correctAnswer: item.correct_answer,
+        conceptTerm: item.concept_term || item.correct_answer,
+        shortRole: item.short_role,
+        sourceQuote: item.source_quote,
+        pageNumber: item.page_number,
+        isTrueStatement:
+          item.question_type === 'TF'
+            ? item.correct_answer === 'True'
+            : undefined,
+        swappedTerm,
+      };
+    });
+}
+
 export function ActiveQuizScreen({ navigation, route }: Props) {
-  const { reviewerId, types, itemCount, timerMode } = route.params;
+  const { reviewerId, types, itemCount, timerMode, retryAttemptId } = route.params;
   const { mode, colors, toggleTheme } = useTheme();
+  const isRetry = Boolean(retryAttemptId);
 
   const timerLimit = timerMode === '30s' ? 30 : timerMode === '60s' ? 60 : 0;
 
   const [loading, setLoading] = useState(true);
   const [reviewer, setReviewer] = useState<Reviewer | null>(null);
   const [questions, setQuestions] = useState<QuizQuestion[]>([]);
+  const [activeTypes, setActiveTypes] = useState<QuizType[]>(types);
   const [currentIndex, setCurrentIndex] = useState(0);
   const [selectedOption, setSelectedOption] = useState('');
   const [typedAnswer, setTypedAnswer] = useState('');
@@ -81,12 +127,24 @@ export function ActiveQuizScreen({ navigation, route }: Props) {
     (async () => {
       try {
         const rev = await getReviewerById(reviewerId);
-        const concepts = await getReviewerConcepts(reviewerId);
         if (!active) return;
-        const split = computeTypeSplit(types, itemCount, concepts.length);
-        const built = generateQuizQuestions(concepts, split);
         setReviewer(rev);
-        setQuestions(built);
+
+        if (retryAttemptId) {
+          const pastItems = await getQuizAttemptItems(retryAttemptId);
+          if (!active) return;
+          const rebuilt = buildRetryQuestions(pastItems);
+          const uniqueTypes = Array.from(new Set(rebuilt.map((q) => q.type)));
+          setActiveTypes(uniqueTypes.length > 0 ? uniqueTypes : types);
+          setQuestions(rebuilt);
+        } else {
+          const concepts = await getReviewerConcepts(reviewerId);
+          if (!active) return;
+          const split = computeTypeSplit(types, itemCount, concepts.length);
+          const built = generateQuizQuestions(concepts, split);
+          setActiveTypes(types);
+          setQuestions(built);
+        }
       } finally {
         if (active) setLoading(false);
       }
@@ -94,7 +152,7 @@ export function ActiveQuizScreen({ navigation, route }: Props) {
     return () => {
       active = false;
     };
-  }, [reviewerId, itemCount]);
+  }, [reviewerId, itemCount, retryAttemptId]);
 
   const activeQuestion = questions[currentIndex] ?? null;
 
@@ -174,8 +232,7 @@ export function ActiveQuizScreen({ navigation, route }: Props) {
 
   const handleSubmit = () => {
     if (!activeQuestion || grade !== null) return;
-    const raw =
-      activeQuestion.type === 'ID' ? typedAnswer : selectedOption;
+    const raw = activeQuestion.type === 'ID' ? typedAnswer : selectedOption;
     if (!raw.trim()) return;
     commitGrade(activeQuestion, raw, false);
   };
@@ -206,7 +263,7 @@ export function ActiveQuizScreen({ navigation, route }: Props) {
         file_name: reviewer.file_name,
         total_items: questions.length,
         score: scoreRef.current,
-        types_json: JSON.stringify(types),
+        types_json: JSON.stringify(activeTypes),
         timer_mode: timerMode,
         created_at: new Date().toISOString(),
       };
@@ -255,7 +312,9 @@ export function ActiveQuizScreen({ navigation, route }: Props) {
         style={[styles.safe, { backgroundColor: colors.bg, justifyContent: 'center', padding: 24 }]}
       >
         <Text style={[styles.emptyMsg, { color: colors.textMuted }]}>
-          Could not generate questions from this reviewer.
+          {isRetry
+            ? 'No missed items found to retry.'
+            : 'Could not generate questions from this reviewer.'}
         </Text>
         <Pressable
           onPress={() => navigation.goBack()}
@@ -351,7 +410,7 @@ export function ActiveQuizScreen({ navigation, route }: Props) {
       <View style={styles.progressSection}>
         <View style={styles.progressMeta}>
           <Text style={[styles.progressText, { color: colors.textMuted }]}>
-            Question {currentIndex + 1} of {questions.length}
+            {isRetry ? 'Retry · ' : ''}Question {currentIndex + 1} of {questions.length}
           </Text>
           <View style={[styles.typeBadge, { backgroundColor: colors.accentSoft }]}>
             <Text style={[styles.typeBadgeText, { color: colors.accent }]}>
