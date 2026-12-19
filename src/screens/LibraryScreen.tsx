@@ -3,9 +3,18 @@ import { Alert, FlatList, Pressable, StyleSheet, Text, View } from 'react-native
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useFocusEffect, useNavigation } from '@react-navigation/native';
 import { NativeStackNavigationProp } from '@react-navigation/native-stack';
+import * as DocumentPicker from 'expo-document-picker';
 import { Feather } from '@expo/vector-icons';
 import { ScreenHeader } from '../components/ScreenHeader';
+import { UploadSheet } from '../components/UploadSheet';
 import { getReviewers } from '../db/database';
+import {
+  commitDraftReviewer,
+  discardDraftReviewer,
+  importDocumentAsset,
+  removeReviewerAndFile,
+} from '../parsers';
+import { formatFileSize } from '../parsers/utils';
 import { DISPLAY_FONT } from '../theme/colors';
 import { useTheme } from '../theme/ThemeContext';
 import { Reviewer, RootStackParamList } from '../types';
@@ -16,27 +25,111 @@ export function LibraryScreen() {
   const { colors } = useTheme();
   const navigation = useNavigation<NavProp>();
   const [reviewers, setReviewers] = useState<Reviewer[]>([]);
+  const [sheetVisible, setSheetVisible] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [importLabel, setImportLabel] = useState('');
+
+  const loadReviewers = useCallback(() => {
+    getReviewers()
+      .then((rows) => setReviewers(rows))
+      .catch(() => {});
+  }, []);
 
   useFocusEffect(
     useCallback(() => {
-      let active = true;
-      getReviewers()
-        .then((rows) => {
-          if (active) {
-            setReviewers(rows);
-          }
-        })
-        .catch(() => {});
-      return () => {
-        active = false;
-      };
-    }, [])
+      loadReviewers();
+    }, [loadReviewers])
   );
 
-  const handleUploadPress = () => {
+  const handlePickFromDevice = async () => {
+    try {
+      const picked = await DocumentPicker.getDocumentAsync({
+        type: '*/*',
+        copyToCacheDirectory: true,
+        multiple: false,
+      });
+      if (picked.canceled || !picked.assets || picked.assets.length === 0) {
+        return;
+      }
+
+      const asset = picked.assets[0];
+      setImporting(true);
+      setImportLabel('Reading file...');
+
+      const result = await importDocumentAsset(asset, (msg) => setImportLabel(msg));
+      setImporting(false);
+      setImportLabel('');
+
+      if (result.status === 'legacy') {
+        Alert.alert(
+          'Older format detected',
+          `".${result.extension}" files cannot be read directly. Please save or export it as .${result.extension}x or .pdf, then upload it again.`
+        );
+        return;
+      }
+
+      if (result.status === 'unsupported') {
+        Alert.alert(
+          'Unsupported file type',
+          `".${result.extension}" is not supported. Please select a PDF, DOCX, PPTX, TXT, MD, or CSV file.`
+        );
+        return;
+      }
+
+      if (result.status === 'error') {
+        Alert.alert('Could not open file', result.message);
+        return;
+      }
+
+      if (result.status === 'scanned_pdf') {
+        setSheetVisible(false);
+        Alert.alert(
+          'Scanned or image-only PDF',
+          'No selectable text was found in this PDF, so questions cannot be generated automatically. You can still keep it in your library to view.',
+          [
+            {
+              text: 'Cancel',
+              style: 'cancel',
+              onPress: () => discardDraftReviewer(result.draft),
+            },
+            {
+              text: 'Keep anyway',
+              onPress: async () => {
+                const saved = await commitDraftReviewer(result.draft);
+                loadReviewers();
+                navigation.navigate('DocumentViewer', { reviewerId: saved.id });
+              },
+            },
+          ]
+        );
+        return;
+      }
+
+      setSheetVisible(false);
+      loadReviewers();
+      navigation.navigate('DocumentViewer', { reviewerId: result.reviewer.id });
+    } catch {
+      setImporting(false);
+      setImportLabel('');
+      Alert.alert('Upload failed', 'Please try selecting the file again.');
+    }
+  };
+
+  const handleLongPressReviewer = (reviewer: Reviewer) => {
     Alert.alert(
-      'Upload coming in Phase 3',
-      'The file picker, document parser, and Chrome-style viewer will be wired up next.'
+      'Delete reviewer?',
+      `Remove "${reviewer.title}" and its saved quiz attempts from this device?`,
+      [
+        { text: 'Cancel', style: 'cancel' },
+        {
+          text: 'Delete',
+          style: 'destructive',
+          onPress: async () => {
+            await removeReviewerAndFile(reviewer);
+            loadReviewers();
+          },
+        },
+      ]
     );
   };
 
@@ -46,7 +139,7 @@ export function LibraryScreen() {
         title="QuizNotes"
         rightSlot={
           <Pressable
-            onPress={handleUploadPress}
+            onPress={() => setSheetVisible(true)}
             style={({ pressed }) => [
               styles.uploadPill,
               {
@@ -55,7 +148,9 @@ export function LibraryScreen() {
             ]}
           >
             <Feather name="plus" size={16} color={colors.accentText} />
-            <Text style={[styles.uploadPillText, { color: colors.accentText }]}>Upload</Text>
+            <Text style={[styles.uploadPillText, { color: colors.accentText }]}>
+              Upload
+            </Text>
           </Pressable>
         }
       />
@@ -82,6 +177,7 @@ export function LibraryScreen() {
                 reviewerId: item.id,
               })
             }
+            onLongPress={() => handleLongPressReviewer(item)}
             style={({ pressed }) => [
               styles.card,
               {
@@ -109,7 +205,9 @@ export function LibraryScreen() {
                   : item.page_count === 1
                     ? 'page'
                     : 'pages'}{' '}
-                · {item.concept_count} {item.concept_count === 1 ? 'concept' : 'concepts'}
+                · {item.concept_count}{' '}
+                {item.concept_count === 1 ? 'concept' : 'concepts'}
+                {item.file_size > 0 ? ` · ${formatFileSize(item.file_size)}` : ''}
               </Text>
             </View>
             <Feather name="chevron-right" size={18} color={colors.textSubtle} />
@@ -132,7 +230,7 @@ export function LibraryScreen() {
               Upload a PDF, DOCX, or PPTX file from your device to read it and build practice quizzes.
             </Text>
             <Pressable
-              onPress={handleUploadPress}
+              onPress={() => setSheetVisible(true)}
               style={({ pressed }) => [
                 styles.emptyButton,
                 { backgroundColor: pressed ? colors.accentPressed : colors.accent },
@@ -145,6 +243,14 @@ export function LibraryScreen() {
             </Pressable>
           </View>
         }
+      />
+
+      <UploadSheet
+        visible={sheetVisible}
+        busy={importing}
+        busyLabel={importLabel}
+        onClose={() => setSheetVisible(false)}
+        onPickFromDevice={handlePickFromDevice}
       />
     </SafeAreaView>
   );

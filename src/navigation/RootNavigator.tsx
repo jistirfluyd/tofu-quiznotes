@@ -6,9 +6,9 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { Feather } from '@expo/vector-icons';
 import { HistoryScreen } from '../screens/HistoryScreen';
 import { LibraryScreen } from '../screens/LibraryScreen';
+import { DocumentViewerScreen } from '../screens/DocumentViewerScreen';
 import {
   ActiveQuizScreen,
-  DocumentViewerScreen,
   QuizSetupScreen,
   ScoreSummaryScreen,
 } from '../screens/PlaceholderScreens';

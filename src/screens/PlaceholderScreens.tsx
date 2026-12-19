@@ -36,18 +36,6 @@ function PlaceholderLayout({
   );
 }
 
-export function DocumentViewerScreen({
-  navigation,
-}: NativeStackScreenProps<RootStackParamList, 'DocumentViewer'>) {
-  return (
-    <PlaceholderLayout
-      title="Document"
-      message="The Chrome-style document viewer will be built in Phase 3."
-      onBack={() => navigation.goBack()}
-    />
-  );
-}
-
 export function QuizSetupScreen({
   navigation,
 }: NativeStackScreenProps<RootStackParamList, 'QuizSetup'>) {

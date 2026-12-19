@@ -19,6 +19,48 @@ export interface Reviewer {
   created_at: string;
 }
 
+export interface ReviewerPage {
+  id: number;
+  reviewer_id: string;
+  page_number: number;
+  label: string;
+  content: string;
+  speaker_notes: string;
+  bold_terms_json: string;
+}
+
+export interface Concept {
+  id: number;
+  reviewer_id: string;
+  term: string;
+  definition: string;
+  short_role: string;
+  source_quote: string;
+  page_number: number;
+}
+
+export interface ParsedPage {
+  pageNumber: number;
+  label: string;
+  content: string;
+  speakerNotes: string;
+  boldTerms: string[];
+}
+
+export interface ParsedConcept {
+  term: string;
+  definition: string;
+  shortRole: string;
+  sourceQuote: string;
+  pageNumber: number;
+}
+
+export interface ParsedDocument {
+  pages: ParsedPage[];
+  rawText: string;
+  isScannedOrEmpty: boolean;
+}
+
 export interface QuizAttemptSummary {
   id: string;
   reviewer_id: string;

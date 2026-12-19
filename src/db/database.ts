@@ -1,5 +1,13 @@
 import * as SQLite from 'expo-sqlite';
-import { QuizAttemptSummary, Reviewer, ThemeMode } from '../types';
+import {
+  Concept,
+  ParsedConcept,
+  ParsedPage,
+  QuizAttemptSummary,
+  Reviewer,
+  ReviewerPage,
+  ThemeMode,
+} from '../types';
 
 const DB_NAME = 'tofu_quiznotes.db';
 
@@ -36,6 +44,7 @@ async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
       label TEXT NOT NULL,
       content TEXT NOT NULL,
       speaker_notes TEXT NOT NULL DEFAULT '',
+      bold_terms_json TEXT NOT NULL DEFAULT '[]',
       FOREIGN KEY (reviewer_id) REFERENCES reviewers (id) ON DELETE CASCADE
     );
 
@@ -80,6 +89,15 @@ async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
       FOREIGN KEY (attempt_id) REFERENCES quiz_attempts (id) ON DELETE CASCADE
     );
   `);
+
+  const pageCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(pages)');
+  const hasBoldCol = pageCols.some((c) => c.name === 'bold_terms_json');
+  if (!hasBoldCol) {
+    await db.execAsync(
+      "ALTER TABLE pages ADD COLUMN bold_terms_json TEXT NOT NULL DEFAULT '[]';"
+    );
+  }
+
   return db;
 }
 
@@ -118,6 +136,96 @@ export async function getReviewers(): Promise<Reviewer[]> {
   return db.getAllAsync<Reviewer>(
     'SELECT * FROM reviewers ORDER BY created_at DESC'
   );
+}
+
+export async function getReviewerById(id: string): Promise<Reviewer | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<Reviewer>(
+    'SELECT * FROM reviewers WHERE id = ?',
+    [id]
+  );
+  return row ?? null;
+}
+
+export async function getReviewerPages(reviewerId: string): Promise<ReviewerPage[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<ReviewerPage>(
+    'SELECT * FROM pages WHERE reviewer_id = ? ORDER BY page_number ASC',
+    [reviewerId]
+  );
+}
+
+export async function getReviewerConcepts(reviewerId: string): Promise<Concept[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<Concept>(
+    'SELECT * FROM concepts WHERE reviewer_id = ? ORDER BY page_number ASC, id ASC',
+    [reviewerId]
+  );
+}
+
+export async function saveReviewerWithData(
+  reviewer: Reviewer,
+  pages: ParsedPage[],
+  concepts: ParsedConcept[]
+): Promise<void> {
+  const db = await getDatabase();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO reviewers (
+        id, title, file_name, file_type, file_size, file_uri,
+        page_count, raw_text, concept_count, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        reviewer.id,
+        reviewer.title,
+        reviewer.file_name,
+        reviewer.file_type,
+        reviewer.file_size,
+        reviewer.file_uri,
+        reviewer.page_count,
+        reviewer.raw_text,
+        reviewer.concept_count,
+        reviewer.created_at,
+      ]
+    );
+
+    for (const page of pages) {
+      await db.runAsync(
+        `INSERT INTO pages (
+          reviewer_id, page_number, label, content, speaker_notes, bold_terms_json
+        ) VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          reviewer.id,
+          page.pageNumber,
+          page.label,
+          page.content,
+          page.speakerNotes,
+          JSON.stringify(page.boldTerms),
+        ]
+      );
+    }
+
+    for (const concept of concepts) {
+      await db.runAsync(
+        `INSERT INTO concepts (
+          reviewer_id, term, definition, short_role, source_quote, page_number
+        ) VALUES (?, ?, ?, ?, ?, ?)`,
+        [
+          reviewer.id,
+          concept.term,
+          concept.definition,
+          concept.shortRole,
+          concept.sourceQuote,
+          concept.pageNumber,
+        ]
+      );
+    }
+  });
+}
+
+export async function deleteReviewer(id: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM reviewers WHERE id = ?', [id]);
 }
 
 export async function getQuizAttempts(): Promise<QuizAttemptSummary[]> {
