@@ -3,6 +3,7 @@ import {
   Concept,
   ParsedConcept,
   ParsedPage,
+  QuizAttemptItemRecord,
   QuizAttemptSummary,
   Reviewer,
   ReviewerPage,
@@ -12,6 +13,18 @@ import {
 const DB_NAME = 'tofu_quiznotes.db';
 
 let dbPromise: Promise<SQLite.SQLiteDatabase> | null = null;
+
+async function ensureColumn(
+  db: SQLite.SQLiteDatabase,
+  table: string,
+  column: string,
+  definition: string
+): Promise<void> {
+  const cols = await db.getAllAsync<{ name: string }>(`PRAGMA table_info(${table})`);
+  if (!cols.some((c) => c.name === column)) {
+    await db.execAsync(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition};`);
+  }
+}
 
 async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
   const db = await SQLite.openDatabaseAsync(DB_NAME);
@@ -86,17 +99,19 @@ async function initDatabase(): Promise<SQLite.SQLiteDatabase> {
       is_timeout INTEGER NOT NULL DEFAULT 0,
       source_quote TEXT NOT NULL,
       page_number INTEGER NOT NULL,
+      wrong_note TEXT NOT NULL DEFAULT '',
+      correct_note TEXT NOT NULL DEFAULT '',
+      concept_term TEXT NOT NULL DEFAULT '',
+      short_role TEXT NOT NULL DEFAULT '',
       FOREIGN KEY (attempt_id) REFERENCES quiz_attempts (id) ON DELETE CASCADE
     );
   `);
 
-  const pageCols = await db.getAllAsync<{ name: string }>('PRAGMA table_info(pages)');
-  const hasBoldCol = pageCols.some((c) => c.name === 'bold_terms_json');
-  if (!hasBoldCol) {
-    await db.execAsync(
-      "ALTER TABLE pages ADD COLUMN bold_terms_json TEXT NOT NULL DEFAULT '[]';"
-    );
-  }
+  await ensureColumn(db, 'pages', 'bold_terms_json', "TEXT NOT NULL DEFAULT '[]'");
+  await ensureColumn(db, 'quiz_attempt_items', 'wrong_note', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn(db, 'quiz_attempt_items', 'correct_note', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn(db, 'quiz_attempt_items', 'concept_term', "TEXT NOT NULL DEFAULT ''");
+  await ensureColumn(db, 'quiz_attempt_items', 'short_role', "TEXT NOT NULL DEFAULT ''");
 
   return db;
 }
@@ -228,11 +243,91 @@ export async function deleteReviewer(id: string): Promise<void> {
   await db.runAsync('DELETE FROM reviewers WHERE id = ?', [id]);
 }
 
+export async function saveQuizAttempt(
+  attempt: QuizAttemptSummary,
+  items: QuizAttemptItemRecord[]
+): Promise<void> {
+  const db = await getDatabase();
+  await db.withTransactionAsync(async () => {
+    await db.runAsync(
+      `INSERT INTO quiz_attempts (
+        id, reviewer_id, reviewer_title, file_name,
+        total_items, score, types_json, timer_mode, created_at
+      ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+      [
+        attempt.id,
+        attempt.reviewer_id,
+        attempt.reviewer_title,
+        attempt.file_name,
+        attempt.total_items,
+        attempt.score,
+        attempt.types_json,
+        attempt.timer_mode,
+        attempt.created_at,
+      ]
+    );
+
+    for (const item of items) {
+      await db.runAsync(
+        `INSERT INTO quiz_attempt_items (
+          attempt_id, item_index, question_type, prompt, scenario, options_json,
+          correct_answer, user_answer, is_correct, is_timeout, source_quote,
+          page_number, wrong_note, correct_note, concept_term, short_role
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+        [
+          attempt.id,
+          item.item_index,
+          item.question_type,
+          item.prompt,
+          item.scenario,
+          item.options_json,
+          item.correct_answer,
+          item.user_answer,
+          item.is_correct,
+          item.is_timeout,
+          item.source_quote,
+          item.page_number,
+          item.wrong_note,
+          item.correct_note,
+          item.concept_term,
+          item.short_role,
+        ]
+      );
+    }
+  });
+}
+
 export async function getQuizAttempts(): Promise<QuizAttemptSummary[]> {
   const db = await getDatabase();
   return db.getAllAsync<QuizAttemptSummary>(
     'SELECT * FROM quiz_attempts ORDER BY created_at DESC'
   );
+}
+
+export async function getQuizAttemptById(
+  id: string
+): Promise<QuizAttemptSummary | null> {
+  const db = await getDatabase();
+  const row = await db.getFirstAsync<QuizAttemptSummary>(
+    'SELECT * FROM quiz_attempts WHERE id = ?',
+    [id]
+  );
+  return row ?? null;
+}
+
+export async function getQuizAttemptItems(
+  attemptId: string
+): Promise<QuizAttemptItemRecord[]> {
+  const db = await getDatabase();
+  return db.getAllAsync<QuizAttemptItemRecord>(
+    'SELECT * FROM quiz_attempt_items WHERE attempt_id = ? ORDER BY item_index ASC',
+    [attemptId]
+  );
+}
+
+export async function deleteQuizAttempt(id: string): Promise<void> {
+  const db = await getDatabase();
+  await db.runAsync('DELETE FROM quiz_attempts WHERE id = ?', [id]);
 }
 
 export async function getDatabaseStats(): Promise<{

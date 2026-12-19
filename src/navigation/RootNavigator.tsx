@@ -7,11 +7,9 @@ import { Feather } from '@expo/vector-icons';
 import { HistoryScreen } from '../screens/HistoryScreen';
 import { LibraryScreen } from '../screens/LibraryScreen';
 import { DocumentViewerScreen } from '../screens/DocumentViewerScreen';
-import {
-  ActiveQuizScreen,
-  QuizSetupScreen,
-  ScoreSummaryScreen,
-} from '../screens/PlaceholderScreens';
+import { ActiveQuizScreen } from '../screens/ActiveQuizScreen';
+import { ScoreSummaryScreen } from '../screens/PlaceholderScreens';
+import { QuizSetupScreen } from '../screens/QuizSetupScreen';
 import { SettingsScreen } from '../screens/SettingsScreen';
 import { useTheme } from '../theme/ThemeContext';
 import { RootStackParamList, TabParamList } from '../types';
